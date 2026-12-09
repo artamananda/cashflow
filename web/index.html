@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<meta name="color-scheme" content="light">
+<title>Cashflow</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand"><img src="/favicon.svg" alt="" width="24" height="24"> Cashflow</div>
+    <nav id="nav">
+      <a href="#ringkasan" data-tab="ringkasan">
+        <svg viewBox="0 0 24 24"><path d="M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10"/></svg><span>Ringkasan</span></a>
+      <a href="#transaksi" data-tab="transaksi">
+        <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Transaksi</span></a>
+      <a href="#upload" data-tab="upload">
+        <svg viewBox="0 0 24 24"><path d="M12 16V4m0 0l-5 5m5-5l5 5M4 20h16"/></svg><span>Upload</span></a>
+      <a href="#pengaturan" data-tab="pengaturan">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9l2.1 2.1m10 10l2.1 2.1M4.9 19.1l2.1-2.1m10-10l2.1-2.1"/></svg><span>Pengaturan</span></a>
+    </nav>
+    <div class="side-foot">
+      <span class="muted" id="me"></span>
+      <button class="ghost logout">Keluar</button>
+    </div>
+  </aside>
+
+  <main>
+    <!-- RINGKASAN -->
+    <section id="tab-ringkasan" class="tab">
+      <header class="page-h">
+        <h1>Ringkasan</h1>
+        <div class="month-nav">
+          <button class="icon" data-month-step="1" aria-label="Bulan sebelumnya">‹</button>
+          <select class="month" aria-label="Periode"></select>
+          <button class="icon" data-month-step="-1" aria-label="Bulan berikutnya">›</button>
+        </div>
+      </header>
+      <p class="period-info" id="period-info"></p>
+
+      <div id="empty" class="card empty hidden">
+        <h2>Belum ada data</h2>
+        <p>Upload PDF mutasi dulu di menu <a href="#upload">Upload</a>.</p>
+      </div>
+
+      <div id="dash">
+        <div class="stats">
+          <div class="stat in"><i>↓</i><div><span>Uang masuk</span><b id="s-in"></b></div></div>
+          <div class="stat out"><i>↑</i><div><span>Uang keluar</span><b id="s-out"></b></div></div>
+          <div class="stat net" id="s-net-card"><i id="s-net-icon">=</i><div><span>Selisih</span><b id="s-net"></b></div></div>
+        </div>
+        <div class="insight" id="insight"></div>
+
+        <div id="notices"></div>
+
+        <div class="card">
+          <div class="card-title"><h2>Uang keluar ke mana?</h2><span class="muted small">ketuk untuk rincian</span></div>
+          <div class="strip" id="out-strip"></div>
+          <div id="out-cats" class="cats"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><h2>Uang masuk dari mana?</h2></div>
+          <div class="strip" id="in-strip"></div>
+          <div id="in-cats" class="cats"></div>
+        </div>
+
+        <div class="card">
+          <h2>Per periode</h2>
+          <div id="trend-chart" class="chart"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TRANSAKSI -->
+    <section id="tab-transaksi" class="tab">
+      <header class="page-h">
+        <h1>Transaksi</h1>
+        <div class="month-nav">
+          <select class="month" aria-label="Periode"></select>
+          <button class="primary" id="add-btn">+ Tambah</button>
+        </div>
+      </header>
+
+      <div class="toolbar">
+        <input type="search" id="f-q" placeholder="Cari…">
+        <div class="chips" id="f-chips">
+          <button data-f="">Semua</button>
+          <button data-f="out">Keluar</button>
+          <button data-f="in">Masuk</button>
+          <button data-f="none">Belum ada kategori</button>
+          <button data-f="ignored">Diabaikan</button>
+          <button data-f="deleted">Terhapus</button>
+        </div>
+        <div id="f-cat-chip"></div>
+      </div>
+      <p class="muted" id="tx-sum"></p>
+
+      <div class="txlist" id="tx-list"></div>
+
+      <div class="bulkbar hidden" id="bulkbar">
+        <span id="bulk-count"></span>
+        <button data-bulk="ignored">Abaikan</button>
+        <button data-bulk="active">Hitung lagi</button>
+        <button data-bulk="deleted" class="danger">Hapus</button>
+        <button data-bulk="cancel" class="ghost">Batal</button>
+      </div>
+    </section>
+
+    <!-- UPLOAD -->
+    <section id="tab-upload" class="tab">
+      <header class="page-h"><h1>Upload mutasi</h1></header>
+      <div class="card">
+        <form id="upload-form">
+          <label id="drop" class="drop">
+            <input type="file" id="files" accept="application/pdf" multiple>
+            <span id="drop-text">Ketuk untuk memilih PDF mutasi BNI<br><small class="muted">atau tarik file ke sini · bisa beberapa sekaligus</small></span>
+          </label>
+          <details class="pin">
+            <summary>PIN PDF berbeda?</summary>
+            <input type="password" id="pw" placeholder="Kosongkan untuk memakai PIN dari .env" autocomplete="off">
+          </details>
+          <button type="submit" class="primary block">Upload &amp; proses</button>
+        </form>
+        <div id="upload-result"></div>
+        <p class="muted small">Setiap file dicek: saldo setiap transaksi harus cocok dengan PDF. Kalau ada yang tidak cocok, file ditolak. Upload ulang file yang sama aman.</p>
+      </div>
+      <div class="card">
+        <h2>Sudah diupload</h2>
+        <div id="statements" class="list"></div>
+      </div>
+    </section>
+
+    <!-- PENGATURAN -->
+    <section id="tab-pengaturan" class="tab">
+      <header class="page-h"><h1>Pengaturan</h1></header>
+
+      <div class="card">
+        <h2>Awal periode</h2>
+        <p class="muted sub">Tentukan kapan satu "bulan" keuanganmu dimulai. Ringkasan dan daftar transaksi akan mengikuti periode ini.</p>
+        <form id="period-form" class="stack">
+          <label class="radio"><input type="radio" name="mode" value="calendar">
+            <span><b>Bulan kalender</b><small>Tanggal 1 s/d akhir bulan, sama seperti mutasi bank.</small></span></label>
+          <label class="radio"><input type="radio" name="mode" value="day">
+            <span><b>Setiap tanggal tertentu</b><small>Mis. gajian tiap tanggal 25 → periode 25 s/d 24 bulan berikutnya.</small>
+              <span class="inline">Mulai tanggal <input type="number" name="day" min="1" max="28" value="25"></span></span></label>
+          <label class="radio"><input type="radio" name="mode" value="anchor">
+            <span><b>Mulai dari gaji masuk</b><small>Periode baru dimulai setiap ada transaksi penanda. Tandai lewat tombol <i>Beri keterangan</i> → "🚩 Mulai periode baru", atau otomatis dari kategori:</small>
+              <select name="category" class="cat-select-opt"></select></span></label>
+          <button class="primary">Simpan periode</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>Aturan otomatis</h2>
+        <p class="muted sub">Kalau rincian transaksi mengandung teks tertentu, beri kategori &amp; catatan otomatis. Aturan juga dibuat saat kamu mencentang "terapkan ke transaksi serupa".</p>
+        <form id="rule-form" class="form-grid">
+          <input name="pattern" placeholder="Teks, mis. JULIA MAHARESTI" required>
+          <select name="direction">
+            <option value="any">Masuk &amp; keluar</option>
+            <option value="out">Hanya keluar</option>
+            <option value="in">Hanya masuk</option>
+          </select>
+          <select name="category_id" class="cat-select"></select>
+          <input name="note" placeholder="Catatan (opsional)">
+          <button class="primary">Simpan aturan</button>
+        </form>
+        <div id="rules" class="list"></div>
+        <button class="ghost" id="reapply">Terapkan ulang semua aturan</button>
+      </div>
+
+      <div class="card">
+        <h2>Kategori</h2>
+        <form id="cat-form" class="form-grid">
+          <input name="name" placeholder="Nama kategori baru" required>
+          <select name="kind">
+            <option value="expense">Pengeluaran</option>
+            <option value="income">Pemasukan</option>
+            <option value="transfer">Transfer</option>
+          </select>
+          <button class="primary">Tambah</button>
+        </form>
+        <div id="cats" class="list"></div>
+      </div>
+
+      <div class="card mobile-only">
+        <button class="danger block logout">Keluar dari akun</button>
+      </div>
+    </section>
+  </main>
+
+  <nav class="bottombar" id="bottombar"></nav>
+</div>
+
+<!-- Dialog edit transaksi -->
+<dialog id="edit-dlg" class="sheet">
+  <form method="dialog" id="edit-form">
+    <div class="sheet-h"><h2 id="edit-title">Transaksi</h2><button value="cancel" class="icon" formnovalidate aria-label="Tutup">✕</button></div>
+    <div id="edit-info" class="edit-info"></div>
+
+    <div id="manual-fields" class="stack hidden">
+      <div class="seg" id="edit-dir">
+        <label><input type="radio" name="dir" value="out" checked><span>Keluar</span></label>
+        <label><input type="radio" name="dir" value="in"><span>Masuk</span></label>
+      </div>
+      <label>Nominal (Rp)<input id="m-amount" inputmode="numeric" placeholder="50.000"></label>
+      <label>Tanggal &amp; jam<input type="datetime-local" id="m-time"></label>
+      <label>Keterangan<input id="m-desc" placeholder="mis. Belanja pasar (tunai)"></label>
+    </div>
+
+    <div class="stack">
+      <label>Kategori <select id="edit-cat" class="cat-select-opt"></select></label>
+      <label>Catatan — ini untuk apa? <input id="edit-note" placeholder="mis. Kirim ke Ibu, Numpang tarik tunai Budi"></label>
+      <label class="check" id="similar-wrap"><input type="checkbox" id="edit-similar">
+        <span>Terapkan ke semua transaksi <b id="edit-desc"></b> (termasuk upload berikutnya)</span></label>
+    </div>
+
+    <div class="status-box" id="anchor-box">
+      <label class="check"><input type="checkbox" id="edit-anchor">
+        <span><b>🚩 Mulai periode baru dari transaksi ini</b><br><small class="muted">Mis. gaji masuk. Berlaku jika di Pengaturan → Awal periode dipilih "Mulai dari gaji masuk".</small></span></label>
+    </div>
+
+    <div class="status-box" id="status-box">
+      <label class="check"><input type="checkbox" id="edit-ignore">
+        <span><b>Abaikan dari hitungan</b><br><small class="muted">Untuk transaksi yang bukan uangmu, mis. orang numpang transfer/tarik tunai. Tetap terlihat di daftar, tapi tidak dihitung.</small></span></label>
+    </div>
+
+    <div class="sheet-actions">
+      <button type="button" class="danger ghost" id="edit-delete">Hapus</button>
+      <span class="spacer"></span>
+      <button value="cancel" formnovalidate>Batal</button>
+      <button value="save" class="primary">Simpan</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="tooltip" class="tooltip hidden"></div>
+<div id="toast" class="toast hidden"></div>
+<script src="/app.js"></script>
+</body>
+</html>

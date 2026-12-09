@@ -1,0 +1,28 @@
+# Cashflow — deploy di server (memakai PostgreSQL & cloudflared yang sudah terinstall di host).
+#
+#   1. Siapkan database di Postgres host (sekali saja):
+#        sudo -u postgres psql -c "CREATE USER cashflow WITH PASSWORD 'ganti-password';"
+#        sudo -u postgres psql -c "CREATE DATABASE cashflow OWNER cashflow;"
+#   2. Salin file ini + .env.example ke server (mis. ~/cashflow), lalu: cp .env.example .env && isi.
+#   3. docker compose pull && docker compose up -d
+#   4. Update ke versi terbaru: docker compose pull && docker compose up -d
+#
+# Jaringan: network_mode host → container memakai jaringan host, jadi bisa langsung ke Postgres di
+# 127.0.0.1:5432 tanpa mengubah listen_addresses / pg_hba.conf. Aplikasi hanya listen di
+# 127.0.0.1:${APP_PORT} sehingga tidak bisa diakses dari jaringan; akses publik lewat cloudflared:
+#   service: http://127.0.0.1:47821
+
+name: cashflow
+
+services:
+  app:
+    image: ${CASHFLOW_IMAGE:-ghcr.io/artamananda/cashflow:latest}
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      ADDR: 127.0.0.1:${APP_PORT:-47821}
+      DATABASE_URL: ${DATABASE_URL:?isi DATABASE_URL di .env}
+      APP_USERNAME: ${APP_USERNAME:?isi APP_USERNAME di .env}
+      APP_PASSWORD: ${APP_PASSWORD:?isi APP_PASSWORD di .env}
+      SESSION_SECRET: ${SESSION_SECRET:?isi SESSION_SECRET di .env}
+      PDF_PASSWORD: ${PDF_PASSWORD:-}

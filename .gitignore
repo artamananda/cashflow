@@ -1,0 +1,7 @@
+# Data pribadi
+*.pdf
+.env
+
+# Build
+/cashflow
+/bin/
