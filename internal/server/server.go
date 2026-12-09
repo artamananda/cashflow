@@ -29,7 +29,11 @@ type Server struct {
 	Static          fs.FS
 }
 
-func (s *Server) Routes() http.Handler {
+func (s *Server) Routes() (http.Handler, error) {
+	web, err := newAssets(s.Static)
+	if err != nil {
+		return nil, err
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if err := s.Store.DB.Ping(r.Context()); err != nil {
@@ -48,7 +52,7 @@ func (s *Server) Routes() http.Handler {
 			http.Redirect(w, r, "/", http.StatusSeeOther)
 			return
 		}
-		http.ServeFileFS(w, r, s.Static, "login.html")
+		web.servePage(w, "login.html")
 	})
 	mux.HandleFunc("POST /api/upload", s.upload)
 	mux.HandleFunc("GET /api/periods", s.periods)
@@ -74,8 +78,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/rules/reapply", s.reapplyRules)
 	mux.HandleFunc("GET /api/statements", s.statements)
 	mux.HandleFunc("DELETE /api/statements/{id}", s.deleteStatement)
-	mux.Handle("GET /", http.FileServerFS(s.Static))
-	return logRequests(s.Auth.Middleware(mux))
+	mux.Handle("GET /", web.static())
+	return logRequests(s.Auth.Middleware(mux)), nil
 }
 
 func logRequests(h http.Handler) http.Handler {
@@ -89,6 +93,7 @@ func logRequests(h http.Handler) http.Handler {
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store") // data keuangan: jangan pernah di-cache (browser/Cloudflare)
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
 }

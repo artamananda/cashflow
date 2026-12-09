@@ -93,5 +93,9 @@ func main() {
 
 	addr := env("ADDR", "127.0.0.1:8080")
 	log.Printf("cashflow berjalan di http://%s", addr)
-	log.Fatal(http.ListenAndServe(addr, srv.Routes()))
+	handler, err := srv.Routes()
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Fatal(http.ListenAndServe(addr, handler))
 }

@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -72,6 +73,9 @@ var defaultCategories = []seedCat{
 	{"Belanja Online", "expense", r("out", 100, "tokopedia", "shopee", "lazada", "blibli")},
 	{"Pakaian", "expense", r("out", 100, "pakaian", "baju")},
 	{"Pulsa, Internet & Tagihan", "expense", r("out", 100, "telkomsel", "my republic", "indihome", "pln", "tagihan", "indosat", "xl axiata", "smartfren")},
+	{"Cicilan", "expense", r("out", 80, "cicilan", "angsuran", "kredivo", "akulaku", "home credit", "homecredit", "adira",
+		" fif ", "spaylater", "shopee paylater", "gopaylater", "kredit plus", "kreditplus", " kpr", "bfi finance",
+		"mandiri tunas", "wom finance", "oto finance", "atome", "indodana", "easycash", "julo")},
 	{"Hiburan & Wisata", "expense", r("out", 100, "museum", "cineplex", "cinema", "xxi", "cgv")},
 	{"Top Up E-Wallet", "expense", r("out", 90, "ewallet", "top up dana", "top up ovo", "top up gopay")},
 	{"Tarik Tunai", "expense", r("out", 90, "tarik tunai")},
@@ -95,6 +99,7 @@ var defaultLook = map[string][2]string{
 	"Tarik Tunai":                   {"#6a4ce2", "💵"},
 	"Transfer Keluar":               {"#ec4647", "📤"},
 	"Pakaian":                       {"#b07cc6", "👕"},
+	"Cicilan":                       {"#9c6b30", "💳"},
 	"Hiburan & Wisata":              {"#3fa7b5", "🎬"},
 	"Biaya Bank":                    {"#8a8f98", "🏦"},
 	"Lainnya":                       {"#a3a3a3", "📌"},
@@ -103,8 +108,66 @@ var defaultLook = map[string][2]string{
 	"Bunga":                         {"#00b894", "📈"},
 }
 
+// addedLater: kategori bawaan yang ditambahkan setelah rilis awal. Dibuat sekali di database
+// lama (ditandai di tabel settings), sehingga tidak muncul lagi bila pengguna menghapusnya.
+var addedLater = []string{"Cicilan"}
+
+func (s *Store) seedAddedLater(ctx context.Context) error {
+	for _, name := range addedLater {
+		key := "seeded_category:" + name
+		var done bool
+		if err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM settings WHERE key=$1)`, key).Scan(&done); err != nil || done {
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		var def *seedCat
+		for i := range defaultCategories {
+			if defaultCategories[i].name == name {
+				def = &defaultCategories[i]
+			}
+		}
+		if def == nil {
+			continue
+		}
+		err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+			var id int64
+			err := tx.QueryRow(ctx, `SELECT id FROM categories WHERE name=$1`, name).Scan(&id)
+			if errors.Is(err, pgx.ErrNoRows) {
+				look := defaultLook[name]
+				err = tx.QueryRow(ctx, `INSERT INTO categories(name, kind, color, icon, sort_order)
+					VALUES ($1,$2,$3,$4,(SELECT COALESCE(max(sort_order),0)+10 FROM categories)) RETURNING id`,
+					name, def.kind, look[0], look[1]).Scan(&id)
+			}
+			if err != nil {
+				return err
+			}
+			for _, rl := range def.rules {
+				if _, err := tx.Exec(ctx, `INSERT INTO category_rules(pattern, direction, category_id, priority)
+					VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, rl.pattern, rl.dir, id, rl.prio); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO settings(key, value) VALUES ($1, 'true')`, key); err != nil {
+				return err
+			}
+			// Terapkan aturan baru ke transaksi lama (yang tidak diatur manual).
+			_, err = applyRules(ctx, tx, nil)
+			return err
+		})
+		if err != nil {
+			return fmt.Errorf("tambah kategori %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
 func (s *Store) seed(ctx context.Context) error {
 	defer func() {
+		if err := s.seedAddedLater(ctx); err != nil {
+			log.Printf("seed: %v", err)
+		}
 		for name, l := range defaultLook {
 			_, _ = s.DB.Exec(ctx, `UPDATE categories SET color=$2 WHERE name=$1 AND color=''`, name, l[0])
 			_, _ = s.DB.Exec(ctx, `UPDATE categories SET icon=$2 WHERE name=$1 AND icon=''`, name, l[1])
