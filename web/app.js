@@ -128,7 +128,12 @@ async function renderDashboard() {
 
   const p = state.period;
   if (p?.anchor) $('#period-info').innerHTML = `🚩 Dimulai dari <b>${esc(p.anchor)}</b> · ${dayLabel(p.from)} ${timeID(p.from)}`;
-  else if (state.settings.period_mode === 'anchor') $('#period-info').innerHTML = p ? 'Periode sebelum penanda pertama.' : '';
+  else if (state.settings.period_mode === 'anchor') {
+    const hasAnchor = state.periods.some((x) => x.anchor);
+    $('#period-info').innerHTML = !hasAnchor
+      ? '🚩 Belum ada transaksi penanda gaji — sementara memakai bulan kalender. Tandai lewat Transaksi → <i>Beri keterangan</i> → "Mulai periode baru".'
+      : p ? 'Periode sebelum penanda gaji pertama.' : '';
+  }
 
   const net = sum.total_in - sum.total_out;
   $('#s-in').textContent = fmt(sum.total_in);
@@ -160,8 +165,8 @@ async function renderDashboard() {
   $('#notices').innerHTML = notices;
   $$('[data-go-filter]').forEach((b) => b.addEventListener('click', () => goTransactions(b.dataset.goFilter)));
 
-  renderCats($('#out-cats'), $('#out-strip'), sum.expense_by_category, sum.total_out, 'out');
-  renderCats($('#in-cats'), $('#in-strip'), sum.income_by_category, sum.total_in, 'in');
+  renderCats($('#out-cats'), $('#out-pie'), sum.expense_by_category, sum.total_out, 'out');
+  renderCats($('#in-cats'), $('#in-pie'), sum.income_by_category, sum.total_in, 'in');
   drawTrend();
 }
 
@@ -177,20 +182,101 @@ const pctText = (v, total) => {
   return x > 0 && x < 1 ? '<1%' : Math.round(x) + '%';
 };
 
+// ---------- Donut chart ----------
+// Maksimal 6 potongan berwarna (warna milik kategorinya); sisanya digabung jadi "Lainnya" abu-abu.
+const PIE_MAX = 6, PIE_MIN_SHARE = 0.03, OTHER_COLOR = '#c2c2c2';
+let pieSeq = 0;
+
+function pieSlices(cats, total) {
+  const slices = [];
+  let other = null;
+  cats.forEach((c, i) => {
+    const big = slices.length < PIE_MAX && (total ? c.total / total : 0) >= PIE_MIN_SHARE;
+    if (big || cats.length <= PIE_MAX) slices.push({ ...c, idx: i, color: catColor(c), icon: catIcon(c) });
+    else {
+      other ??= { name: 'Lainnya', icon: '🗂️', color: OTHER_COLOR, total: 0, count: 0, members: [], idx: null };
+      other.total += c.total; other.count += c.count; other.members.push(c);
+    }
+  });
+  if (other?.members.length === 1) {
+    const c = other.members[0];
+    slices.push({ ...c, idx: cats.indexOf(c), color: catColor(c), icon: catIcon(c) });
+  } else if (other) slices.push(other);
+  return slices;
+}
+
+function arcPath(cx, cy, R, r, a0, a1) {
+  const p = (rad, a) => [cx + rad * Math.cos(a), cy + rad * Math.sin(a)];
+  const large = a1 - a0 > Math.PI ? 1 : 0;
+  const [x0, y0] = p(R, a0), [x1, y1] = p(R, a1), [x2, y2] = p(r, a1), [x3, y3] = p(r, a0);
+  return `M${x0},${y0} A${R},${R} 0 ${large} 1 ${x1},${y1} L${x2},${y2} A${r},${r} 0 ${large} 0 ${x3},${y3} Z`;
+}
+
+function drawPie(wrap, cats, total, dir, onPick) {
+  if (!cats.length || !total) { wrap.innerHTML = ''; return; }
+  const slices = pieSlices(cats, total);
+  const S = 200, cx = S / 2, cy = S / 2, R = 96, r = 62, id = 'pie' + ++pieSeq;
+  let a = -Math.PI / 2, paths = '';
+  slices.forEach((sl, i) => {
+    const share = sl.total / total;
+    // Satu potongan penuh digambar sebagai dua setengah lingkaran agar arc tidak degenerate.
+    const a1 = a + share * Math.PI * 2;
+    const fill = sl.category_id === null && sl.idx !== null ? `url(#${id}-hatch)` : sl.color;
+    const d = share >= 0.9999
+      ? arcPath(cx, cy, R, r, a, a + Math.PI) + arcPath(cx, cy, R, r, a + Math.PI, a + 2 * Math.PI - 0.0001)
+      : arcPath(cx, cy, R, r, a, a1);
+    paths += `<path class="slice" data-s="${i}" d="${d}" fill="${fill}" stroke="var(--surface)" stroke-width="2"/>`;
+    a = a1;
+  });
+  const center = dir === 'out' ? 'uang keluar' : 'uang masuk';
+  wrap.innerHTML = `
+    <div class="pie">
+      <svg viewBox="0 0 ${S} ${S}" role="img" aria-label="Porsi ${center} per kategori">
+        <defs><pattern id="${id}-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <rect width="6" height="6" fill="${UNCAT}" opacity=".35"/><rect width="3" height="6" fill="${UNCAT}"/></pattern></defs>
+        ${paths}
+      </svg>
+      <div class="pie-center"><b>${compactRp(total)}</b><span>${center}</span></div>
+    </div>
+    <ul class="pie-legend">${slices.map((sl, i) => `
+      <li data-s="${i}" style="--c:${sl.color}">
+        <i class="dot ${sl.category_id === null && sl.idx !== null ? 'hatch' : ''}"></i>
+        <span class="nm">${sl.icon} ${esc(sl.name)}</span>
+        <b>${pctText(sl.total, total)}</b>
+      </li>`).join('')}</ul>`;
+
+  const svg = $('svg', wrap);
+  const focus = (i) => {
+    $$('.slice', wrap).forEach((p) => p.classList.toggle('dim', i !== null && +p.dataset.s !== i));
+    $$('.pie-legend li', wrap).forEach((li) => li.classList.toggle('dim', i !== null && +li.dataset.s !== i));
+  };
+  const tipFor = (sl) => {
+    let html = `<b>${sl.icon} ${esc(sl.name)}</b><div class="r"><span>${fmt(sl.total)}</span><span>${pctText(sl.total, total)}</span></div>`;
+    if (sl.members) html += `<div class="muted">${sl.members.map((m) => esc(m.name)).join(', ')}</div>`;
+    return html;
+  };
+  $$('.slice, .pie-legend li', wrap).forEach((node) => {
+    const i = +node.dataset.s, sl = slices[i];
+    node.addEventListener('mousemove', (e) => { focus(i); showTip(e, tipFor(sl)); });
+    node.addEventListener('mouseleave', () => { focus(null); hideTip(); });
+    node.addEventListener('click', () => { hideTip(); if (sl.idx !== null) onPick(sl.idx); });
+  });
+  svg.addEventListener('mouseleave', () => focus(null));
+}
+
+const compactRp = (v) => 'Rp ' + compact(v);
+
 function renderCats(el, strip, cats, total, dir) {
   if (!cats.length) {
     strip.innerHTML = '';
     el.innerHTML = `<p class="muted">Tidak ada transaksi ${dir === 'out' ? 'keluar' : 'masuk'}.</p>`;
     return;
   }
-  // Strip komposisi: tiap segmen = satu kategori, lebar = porsinya.
-  strip.innerHTML = cats.map((c, i) => `<i data-i="${i}" class="${c.category_id == null ? 'hatch' : ''}"
-      style="--c:${catColor(c)};background:${catColor(c)};flex:${c.total} 1 0"></i>`).join('');
-  $$('i', strip).forEach((seg) => {
-    const c = cats[+seg.dataset.i];
-    seg.addEventListener('mousemove', (e) => showTip(e, `<b>${catIcon(c)} ${esc(c.name)}</b><div class="r"><span>${fmt(c.total)}</span><span>${pctText(c.total, total)}</span></div>`));
-    seg.addEventListener('mouseleave', hideTip);
-    seg.addEventListener('click', () => $(`.cat[data-i="${seg.dataset.i}"] .cat-row`, el)?.click());
+  drawPie(strip, cats, total, dir, (i) => {
+    const row = $(`.cat[data-i="${i}"]`, el);
+    if (!row) return;
+    if ($('.cat-detail', row).classList.contains('hidden')) $('.cat-row', row).click();
+    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
   });
 
   const max = Math.max(...cats.map((c) => c.total));
