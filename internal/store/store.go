@@ -422,6 +422,8 @@ type Tx struct {
 	AccountNo      string    `json:"account_no"`
 	CategoryColor  string    `json:"category_color"`
 	CategoryIcon   string    `json:"category_icon"`
+	SplitCount     int       `json:"split_count"`
+	SplitTotal     float64   `json:"split_total"` // total nominal yang sudah dirinci (positif)
 }
 
 type TxFilter struct {
@@ -432,6 +434,9 @@ type TxFilter struct {
 	// Status: "" = aktif + diabaikan (tanpa yang terhapus), "active", "ignored", "deleted".
 	// Khusus "counted" = hanya yang dihitung di dashboard (active).
 	Status string
+	// Lines: filter dijalankan pada view tx_lines (per rincian), bukan per transaksi.
+	Lines bool
+	ID    int64 // >0: hanya transaksi ini
 }
 
 const tz = `'Asia/Jakarta'`
@@ -442,18 +447,27 @@ func (f TxFilter) where(args *[]any) string {
 		*args = append(*args, v)
 		conds = append(conds, strings.ReplaceAll(cond, "?", fmt.Sprintf("$%d", len(*args))))
 	}
+	if f.ID > 0 {
+		add(`t.id = ?`, f.ID)
+	}
 	if f.From != nil {
 		add(`t.tx_time >= ?`, *f.From)
 	}
 	if f.To != nil {
 		add(`t.tx_time < ?`, *f.To)
 	}
-	switch f.CategoryID {
-	case "":
-	case "none":
+	// Di daftar transaksi, filter kategori juga mencocokkan rincian (transaksi yang
+	// sebagian rinciannya masuk kategori tsb ikut tampil).
+	switch {
+	case f.CategoryID == "":
+	case f.Lines && f.CategoryID == "none":
 		conds = append(conds, "t.category_id IS NULL")
-	default:
+	case f.Lines:
 		add("t.category_id = ?::bigint", f.CategoryID)
+	case f.CategoryID == "none":
+		conds = append(conds, "EXISTS (SELECT 1 FROM tx_lines l WHERE l.id = t.id AND l.category_id IS NULL)")
+	default:
+		add("EXISTS (SELECT 1 FROM tx_lines l WHERE l.id = t.id AND l.category_id = ?::bigint)", f.CategoryID)
 	}
 	switch f.Direction {
 	case "in":
@@ -481,7 +495,9 @@ func (s *Store) Transactions(ctx context.Context, f TxFilter) ([]Tx, error) {
 	w := f.where(&args)
 	rows, err := s.DB.Query(ctx, `SELECT t.id, t.tx_time, t.tx_type, t.description, t.amount::float8, t.balance::float8,
 			t.category_id, COALESCE(c.name,''), COALESCE(t.category_source,''), t.note, t.status, t.source, t.period_start, a.account_no,
-			COALESCE(c.color,''), COALESCE(c.icon,'')
+			COALESCE(c.color,''), COALESCE(c.icon,''),
+			(SELECT count(*) FROM transaction_splits s WHERE s.transaction_id=t.id),
+			(SELECT COALESCE(abs(sum(s.amount)),0)::float8 FROM transaction_splits s WHERE s.transaction_id=t.id)
 		FROM transactions t JOIN accounts a ON a.id=t.account_id LEFT JOIN categories c ON c.id=t.category_id
 		WHERE `+w+` ORDER BY t.tx_time DESC, t.id DESC`, args...)
 	if err != nil {
@@ -491,7 +507,110 @@ func (s *Store) Transactions(ctx context.Context, f TxFilter) ([]Tx, error) {
 		var t Tx
 		return t, row.Scan(&t.ID, &t.Time, &t.Type, &t.Description, &t.Amount, &t.Balance,
 			&t.CategoryID, &t.CategoryName, &t.CategorySource, &t.Note, &t.Status, &t.Source, &t.PeriodStart, &t.AccountNo,
-			&t.CategoryColor, &t.CategoryIcon)
+			&t.CategoryColor, &t.CategoryIcon, &t.SplitCount, &t.SplitTotal)
+	})
+}
+
+// ---------- Rincian (pecah transaksi) ----------
+
+type Split struct {
+	ID         int64   `json:"id,omitempty"`
+	Amount     float64 `json:"amount"` // selalu positif di API; tanda mengikuti transaksi induk
+	CategoryID *int64  `json:"category_id"`
+	Note       string  `json:"note"`
+}
+
+func (s *Store) Splits(ctx context.Context, txID int64) ([]Split, error) {
+	rows, err := s.DB.Query(ctx, `SELECT id, abs(amount)::float8, category_id, note FROM transaction_splits
+		WHERE transaction_id=$1 ORDER BY id`, txID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Split, error) {
+		var x Split
+		return x, r.Scan(&x.ID, &x.Amount, &x.CategoryID, &x.Note)
+	})
+}
+
+// SetSplits mengganti semua rincian sebuah transaksi. Total rincian tidak boleh melebihi
+// nominal transaksi; sisanya tetap di kategori transaksi induk.
+func (s *Store) SetSplits(ctx context.Context, txID int64, splits []Split) error {
+	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		var amount float64
+		if err := tx.QueryRow(ctx, `SELECT amount::float8 FROM transactions WHERE id=$1 FOR UPDATE`, txID).Scan(&amount); err != nil {
+			return err
+		}
+		var total float64
+		for i, sp := range splits {
+			if sp.Amount <= 0 {
+				return fmt.Errorf("rincian #%d: nominal harus lebih dari 0", i+1)
+			}
+			total += sp.Amount
+		}
+		if total > abs(amount)+0.001 {
+			return fmt.Errorf("total rincian (%s) melebihi nominal transaksi (%s)", rupiahStr(total), rupiahStr(abs(amount)))
+		}
+		sign := 1.0
+		if amount < 0 {
+			sign = -1
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM transaction_splits WHERE transaction_id=$1`, txID); err != nil {
+			return err
+		}
+		for _, sp := range splits {
+			if _, err := tx.Exec(ctx, `INSERT INTO transaction_splits(transaction_id, amount, category_id, note)
+				VALUES ($1, $2::float8::numeric(18,2), $3, $4)`, txID, sign*sp.Amount, sp.CategoryID, strings.TrimSpace(sp.Note)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func abs(v float64) float64 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+func rupiahStr(v float64) string {
+	n := fmt.Sprintf("%.0f", v)
+	var b strings.Builder
+	for i, c := range n {
+		if i > 0 && (len(n)-i)%3 == 0 {
+			b.WriteByte('.')
+		}
+		b.WriteRune(c)
+	}
+	return "Rp " + b.String()
+}
+
+// Line: satu baris rincian (atau transaksi utuh bila tidak dirinci).
+type Line struct {
+	TxID        int64     `json:"id"`
+	SplitID     *int64    `json:"split_id"`
+	Time        time.Time `json:"time"`
+	Type        string    `json:"type"`
+	Description string    `json:"description"`
+	Note        string    `json:"note"`      // catatan transaksi
+	LineNote    string    `json:"line_note"` // catatan rincian
+	Amount      float64   `json:"amount"`
+}
+
+// Lines dipakai untuk rincian per kategori di dashboard.
+func (s *Store) Lines(ctx context.Context, f TxFilter) ([]Line, error) {
+	f.Lines = true
+	args := []any{}
+	w := f.where(&args)
+	rows, err := s.DB.Query(ctx, `SELECT t.id, t.split_id, t.tx_time, t.tx_type, t.description, t.note, t.line_note, t.amount::float8
+		FROM tx_lines t WHERE `+w+` ORDER BY abs(t.amount) DESC, t.tx_time DESC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Line, error) {
+		var l Line
+		return l, r.Scan(&l.TxID, &l.SplitID, &l.Time, &l.Type, &l.Description, &l.Note, &l.LineNote, &l.Amount)
 	})
 }
 
@@ -715,7 +834,7 @@ func (s *Store) Summary(ctx context.Context, from, to *time.Time) (*Summary, err
 			COALESCE(sum(amount) FILTER (WHERE status='active' AND amount>0),0)::float8,
 			COALESCE(-sum(amount) FILTER (WHERE status='active' AND amount<0),0)::float8,
 			count(*) FILTER (WHERE status='active'),
-			count(*) FILTER (WHERE status='active' AND category_id IS NULL),
+			count(*) FILTER (WHERE status='active' AND EXISTS (SELECT 1 FROM tx_lines l WHERE l.id=t.id AND l.category_id IS NULL)),
 			count(*) FILTER (WHERE status='ignored'),
 			COALESCE(sum(amount) FILTER (WHERE status='ignored' AND amount>0),0)::float8,
 			COALESCE(-sum(amount) FILTER (WHERE status='ignored' AND amount<0),0)::float8
@@ -734,7 +853,7 @@ func (s *Store) Summary(ctx context.Context, from, to *time.Time) (*Summary, err
 	byCat := func(sign string) ([]CatSum, error) {
 		rows, err := s.DB.Query(ctx, `SELECT t.category_id, COALESCE(c.name,'Belum ada kategori'), COALESCE(c.color,''), COALESCE(c.icon,'❓'),
 				abs(sum(t.amount))::float8, count(*)
-			FROM transactions t LEFT JOIN categories c ON c.id=t.category_id
+			FROM tx_lines t LEFT JOIN categories c ON c.id=t.category_id
 			WHERE `+w+` AND t.status='active' AND t.amount `+sign+` 0 GROUP BY 1,2,3,4 ORDER BY 5 DESC`, args...)
 		if err != nil {
 			return nil, err

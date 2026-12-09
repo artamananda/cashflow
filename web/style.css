@@ -390,3 +390,24 @@ label.radio input[type=number] { width: 80px; }
   .stat b { margin: 0; }
 }
 @media (max-width: 760px) { .pie-legend { grid-template-columns: 1fr; } }
+
+/* ================= Rincian (pecah transaksi) ================= */
+.split-box { border: 1px dashed var(--axis); border-radius: 12px; padding: 12px; margin-bottom: 12px; }
+.split-h { display: flex; flex-direction: column; gap: 2px; margin-bottom: 10px; }
+.split-h small { font-size: 12.5px; }
+.split-row { display: grid; grid-template-columns: 120px 1fr 1fr auto; gap: 6px; margin-bottom: 6px; }
+.split-row input, .split-row select { min-height: 38px; padding: 7px 10px; font-size: 14px; }
+.split-row select { padding-right: 32px; }
+.split-row .sp-del { min-height: 38px; padding: 0 10px; }
+.add-split { color: var(--accent); padding: 6px 4px; min-height: 0; }
+.split-sum { margin-top: 8px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+.split-sum .meter i { background: var(--accent); }
+.split-sum.over { color: var(--bad); background: rgba(220,60,61,.08); border-radius: 8px; padding: 8px 10px; }
+.split-legend { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; color: var(--text-2); }
+.split-legend b { color: var(--text); }
+.pill.split { background: rgba(106,76,226,.12); }
+@media (max-width: 760px) {
+  .split-row { grid-template-columns: 1fr 1fr auto; }
+  .split-row .sp-note { grid-column: 1 / 3; grid-row: 2; }
+  .split-row { padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+}

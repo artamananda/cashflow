@@ -61,6 +61,9 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/transactions/status", s.setStatus)
 	mux.HandleFunc("PATCH /api/transactions/{id}", s.updateTransaction)
 	mux.HandleFunc("DELETE /api/transactions/{id}", s.deleteTransaction)
+	mux.HandleFunc("GET /api/transactions/{id}/splits", s.getSplits)
+	mux.HandleFunc("PUT /api/transactions/{id}/splits", s.setSplits)
+	mux.HandleFunc("GET /api/lines", s.lines)
 	mux.HandleFunc("GET /api/categories", s.categories)
 	mux.HandleFunc("POST /api/categories", s.createCategory)
 	mux.HandleFunc("PATCH /api/categories/{id}", s.updateCategory)
@@ -248,10 +251,15 @@ func (s *Server) transactions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	v, err := s.Store.Transactions(r.Context(), store.TxFilter{
+	f := store.TxFilter{
 		From: from, To: to, CategoryID: q.Get("category"), Direction: q.Get("dir"), Query: q.Get("q"),
 		Status: q.Get("status"),
-	})
+	}
+	if id := q.Get("id"); id != "" {
+		f.ID, _ = strconv.ParseInt(id, 10, 64)
+		f.Status = "all"
+	}
+	v, err := s.Store.Transactions(r.Context(), f)
 	respond(w, v, err)
 }
 
@@ -303,6 +311,54 @@ func (s *Server) setStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"affected": n})
+}
+
+func (s *Server) getSplits(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	v, err := s.Store.Splits(r.Context(), id)
+	respond(w, v, err)
+}
+
+func (s *Server) setSplits(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	var body struct {
+		Splits []store.Split `json:"splits"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	err = s.Store.SetSplits(r.Context(), id, body.Splits)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeErr(w, http.StatusNotFound, errors.New("transaksi tidak ditemukan"))
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) lines(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	from, to, err := rangeParams(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	v, err := s.Store.Lines(r.Context(), store.TxFilter{
+		From: from, To: to, CategoryID: q.Get("category"), Direction: q.Get("dir"), Status: q.Get("status"),
+	})
+	respond(w, v, err)
 }
 
 func (s *Server) deleteTransaction(w http.ResponseWriter, r *http.Request) {

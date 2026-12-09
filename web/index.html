@@ -213,10 +213,20 @@
     </div>
 
     <div class="stack">
-      <label>Kategori <select id="edit-cat" class="cat-select-opt"></select></label>
+      <label><span id="edit-cat-label">Kategori</span> <select id="edit-cat" class="cat-select-opt"></select></label>
       <label>Catatan — ini untuk apa? <input id="edit-note" placeholder="mis. Kirim ke Ibu, Numpang tarik tunai Budi"></label>
       <label class="check" id="similar-wrap"><input type="checkbox" id="edit-similar">
         <span>Terapkan ke semua transaksi <b id="edit-desc"></b> (termasuk upload berikutnya)</span></label>
+    </div>
+
+    <div class="split-box" id="split-box">
+      <div class="split-h">
+        <b>✂️ Rincian penggunaan</b>
+        <small class="muted">Pecah transaksi ini per kebutuhan, mis. tarik tunai → makan, bensin, parkir. Tiap rincian dihitung ke kategorinya sendiri.</small>
+      </div>
+      <div id="split-rows"></div>
+      <button type="button" class="ghost add-split" id="split-add">+ Tambah rincian</button>
+      <div class="split-sum hidden" id="split-sum"></div>
     </div>
 
     <div class="status-box" id="anchor-box">

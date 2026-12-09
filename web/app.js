@@ -296,14 +296,20 @@ function renderCats(el, strip, cats, total, dir) {
       det.classList.remove('hidden');
       det.innerHTML = '<p class="muted">Memuat…</p>';
       const p = new URLSearchParams({ ...rangeQS(), category: c.category_id ?? 'none', dir, status: 'counted' });
-      const list = await api('/api/transactions?' + p).catch((e) => (fail(e), []));
-      const top = [...list].sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount)).slice(0, 8);
-      det.innerHTML = top.map((t) => `<div class="tx" data-id="${t.id}">
-          <div class="main"><div class="title">${esc(t.note || t.description || t.type)}</div>
-          <div class="meta">${dateShort(t.time)}${t.note ? ' · ' + esc(t.description) : ''}</div></div>
-          <div class="amt">${fmt(Math.abs(t.amount))}</div></div>`).join('') +
-        `<button class="link more">Lihat semua ${list.length} transaksi →</button>`;
-      $$('.tx', det).forEach((r) => r.addEventListener('click', () => openEdit(list.find((t) => t.id === +r.dataset.id))));
+      const list = await api('/api/lines?' + p).catch((e) => (fail(e), []));
+      const top = list.slice(0, 8);
+      det.innerHTML = top.map((l, i) => {
+        const title = l.split_id ? l.line_note || l.note || l.description : l.note || l.description || l.type;
+        const meta = l.split_id ? `✂️ rincian dari ${esc(l.note || l.description || l.type)}` : (l.note ? esc(l.description) : '');
+        return `<div class="tx" data-i="${i}">
+          <div class="main"><div class="title">${esc(title)}</div>
+          <div class="meta">${dateShort(l.time)}${meta ? ' · ' + meta : ''}</div></div>
+          <div class="amt">${fmt(Math.abs(l.amount))}</div></div>`;
+      }).join('') + `<button class="link more">Lihat semua (${list.length}) di Transaksi →</button>`;
+      $$('.tx', det).forEach((r) => r.addEventListener('click', async () => {
+        const [t] = await api('/api/transactions?id=' + top[+r.dataset.i].id).catch((e) => (fail(e), []));
+        if (t) openEdit(t);
+      }));
       $('.more', det).addEventListener('click', () => goTransactions(dir, { id: c.category_id ?? 'none', name: c.name }));
     });
   });
@@ -432,6 +438,7 @@ function txRow(t) {
   if (t.status === 'ignored') flags.push('<span class="pill flag">🚫 Diabaikan</span>');
   if (t.status === 'deleted') flags.push('<span class="pill flag">🗑 Terhapus</span>');
   if (t.source === 'manual') flags.push('<span class="pill manual">✍️ Manual</span>');
+  if (t.split_count) flags.push(`<span class="pill split">✂️ ${t.split_count} rincian${Math.abs(t.amount) - t.split_total > 0.5 ? ' · sisa ' + fmt(Math.abs(t.amount) - t.split_total) : ''}</span>`);
   const title = t.note || t.description || t.type;
   const sub = t.note ? t.description || t.type : t.type;
   const color = t.category_id ? t.category_color || '#8a8f98' : UNCAT;
@@ -504,10 +511,73 @@ function openEdit(t) {
   $('#edit-ignore').disabled = t?.status === 'deleted';
   $('#edit-delete').textContent = t?.status === 'deleted' ? 'Pulihkan' : 'Hapus';
   $('#edit-delete').classList.toggle('danger', t?.status !== 'deleted');
+  $('#split-box').classList.toggle('hidden', isNew);
+  splitRows = [];
+  renderSplits();
+  if (!isNew) {
+    api(`/api/transactions/${t.id}/splits`).then((list) => {
+      if (editing !== t) return;
+      splitRows = list.map((x) => ({ amount: x.amount, category_id: x.category_id, note: x.note }));
+      renderSplits();
+    }).catch(fail);
+  }
   dlg.returnValue = '';
   dlg.showModal();
   if (isNew) $('#m-amount').focus();
 }
+
+// ---------- rincian (pecah transaksi) ----------
+let splitRows = [];
+const parseRp = (v) => +String(v).replace(/\D/g, '') || 0;
+const splitParent = () => (editing ? Math.abs(editing.amount) : 0);
+const splitTotal = () => splitRows.reduce((a, r) => a + (r.amount || 0), 0);
+
+function renderSplits() {
+  const opts = '<option value="">— Pilih kategori —</option>' +
+    state.categories.map((c) => `<option value="${c.id}">${esc(c.icon || '')} ${esc(c.name)}</option>`).join('');
+  $('#split-rows').innerHTML = splitRows.map((r, i) => `<div class="split-row" data-i="${i}">
+      <input class="sp-amt" inputmode="numeric" placeholder="Nominal" value="${r.amount ? r.amount.toLocaleString('id-ID') : ''}" aria-label="Nominal rincian ${i + 1}">
+      <select class="sp-cat" aria-label="Kategori rincian ${i + 1}">${opts}</select>
+      <input class="sp-note" placeholder="Untuk apa? (opsional)" value="${esc(r.note || '')}" aria-label="Catatan rincian ${i + 1}">
+      <button type="button" class="ghost danger sp-del" aria-label="Hapus rincian ${i + 1}">✕</button>
+    </div>`).join('');
+  $$('#split-rows .split-row').forEach((row) => {
+    const r = splitRows[+row.dataset.i];
+    $('.sp-cat', row).value = r.category_id ?? '';
+    $('.sp-amt', row).addEventListener('input', (e) => {
+      const n = parseRp(e.target.value);
+      e.target.value = n ? n.toLocaleString('id-ID') : '';
+      r.amount = n;
+      updateSplitSum();
+    });
+    $('.sp-cat', row).addEventListener('change', (e) => { r.category_id = e.target.value ? +e.target.value : null; });
+    $('.sp-note', row).addEventListener('input', (e) => { r.note = e.target.value; });
+    $('.sp-del', row).addEventListener('click', () => { splitRows.splice(+row.dataset.i, 1); renderSplits(); });
+  });
+  updateSplitSum();
+}
+
+function updateSplitSum() {
+  const el = $('#split-sum'), parent = splitParent(), total = splitTotal(), rest = parent - total;
+  $('#edit-cat-label').textContent = splitRows.length ? 'Kategori untuk sisa yang belum dirinci' : 'Kategori';
+  el.classList.toggle('hidden', !splitRows.length);
+  el.classList.toggle('over', rest < 0);
+  const catName = $('#edit-cat').selectedOptions[0]?.textContent || '';
+  el.innerHTML = rest < 0
+    ? `⚠️ Total rincian <b>${fmt(total)}</b> melebihi nominal transaksi <b>${fmt(parent)}</b> (lebih ${fmt(-rest)}).`
+    : `<div class="meter"><i style="width:${parent ? (total / parent) * 100 : 0}%"></i></div>
+       <div class="split-legend"><span>Dirinci <b>${fmt(total)}</b> dari ${fmt(parent)}</span>
+       <span>${rest > 0 ? `Sisa <b>${fmt(rest)}</b> → ${esc(catName)}` : '✅ Semua sudah dirinci'}</span></div>`;
+  // Placeholder baris kosong = sisa yang belum dirinci (memudahkan isi cepat).
+  $$('#split-rows .sp-amt').forEach((inp) => { if (!inp.value && rest > 0) inp.placeholder = rest.toLocaleString('id-ID'); });
+}
+
+$('#split-add').addEventListener('click', () => {
+  splitRows.push({ amount: 0, category_id: null, note: '' });
+  renderSplits();
+  $$('#split-rows .sp-amt').at(-1)?.focus();
+});
+$('#edit-cat').addEventListener('change', updateSplitSum);
 $('#add-btn').addEventListener('click', () => openEdit(null));
 $('#m-amount').addEventListener('input', (e) => {
   const digits = e.target.value.replace(/\D/g, '');
@@ -528,6 +598,8 @@ $('#edit-form').addEventListener('submit', async (e) => {
     body.time = new Date($('#m-time').value + ':00+07:00').toISOString();
     body.description = $('#m-desc').value;
   }
+  const rows = splitRows.filter((r) => r.amount > 0);
+  if (t && splitTotal() > splitParent()) return toast('Total rincian melebihi nominal transaksi');
   try {
     if (!t) {
       await send('POST', '/api/transactions', body);
@@ -537,7 +609,8 @@ $('#edit-form').addEventListener('submit', async (e) => {
       if (t.status !== 'deleted') body.status = $('#edit-ignore').checked ? 'ignored' : 'active';
       if (t.amount > 0) body.period_start = $('#edit-anchor').checked;
       const r = await send('PATCH', '/api/transactions/' + t.id, body);
-      toast(r.affected > 1 ? `Disimpan ke ${r.affected} transaksi serupa` : 'Disimpan');
+      if (rows.length || t.split_count) await send('PUT', `/api/transactions/${t.id}/splits`, { splits: rows });
+      toast(r.affected > 1 ? `Disimpan ke ${r.affected} transaksi serupa` : rows.length ? `Disimpan dengan ${rows.length} rincian` : 'Disimpan');
     }
     dlg.close();
     await loadPeriods();

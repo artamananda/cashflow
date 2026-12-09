@@ -90,3 +90,31 @@ CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+-- v4: rincian (pecah) transaksi, mis. tarik tunai Rp 500rb → makan 200rb, bensin 150rb, ...
+-- amount bertanda sama dengan transaksi induknya; total |rincian| ≤ |transaksi| (dijaga aplikasi).
+CREATE TABLE IF NOT EXISTS transaction_splits (
+    id             BIGSERIAL PRIMARY KEY,
+    transaction_id BIGINT NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    amount         NUMERIC(18,2) NOT NULL CHECK (amount <> 0),
+    category_id    BIGINT REFERENCES categories(id) ON DELETE SET NULL,
+    note           TEXT NOT NULL DEFAULT '',
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS transaction_splits_tx_idx ON transaction_splits (transaction_id);
+
+-- tx_lines: setiap transaksi = baris-baris rinciannya + sisa yang belum dirinci (kategori induk).
+-- Transaksi tanpa rincian = satu baris. Dipakai untuk total per kategori di dashboard.
+-- Nama kolom sengaja sama dengan tabel transactions agar filter yang sama bisa dipakai.
+CREATE OR REPLACE VIEW tx_lines AS
+SELECT t.id, t.account_id, t.tx_time, t.tx_type, t.description, t.note, t.status, t.source,
+       l.split_id, l.amount, l.category_id, l.line_note
+FROM transactions t
+CROSS JOIN LATERAL (
+    SELECT s.id AS split_id, s.amount, s.category_id, s.note AS line_note
+    FROM transaction_splits s WHERE s.transaction_id = t.id
+    UNION ALL
+    SELECT NULL, t.amount - COALESCE((SELECT sum(s.amount) FROM transaction_splits s WHERE s.transaction_id = t.id), 0),
+           t.category_id, ''
+) l
+WHERE l.amount <> 0;
