@@ -35,6 +35,9 @@ const send = (method, path, body) => api(path, { method, headers: { 'Content-Typ
 
 function toast(msg) {
   const t = $('#toast');
+  // Dialog modal berada di "top layer"; toast harus ikut masuk ke dialog agar terlihat.
+  const host = $('dialog[open]') || document.body;
+  if (t.parentElement !== host) host.appendChild(t);
   t.textContent = msg;
   t.classList.remove('hidden');
   clearTimeout(toast.t);
@@ -478,6 +481,8 @@ $('#f-q').addEventListener('input', () => { clearTimeout(qT); qT = setTimeout(()
 // ================= dialog transaksi =================
 const dlg = $('#edit-dlg');
 let editing = null; // null = tambah baru
+// Toast yang sedang tampil di dalam dialog dipindah kembali ke halaman saat dialog ditutup.
+dlg.addEventListener('close', () => document.body.appendChild($('#toast')));
 
 function openEdit(t) {
   editing = t || null;
@@ -511,6 +516,7 @@ function openEdit(t) {
   $('#edit-ignore').disabled = t?.status === 'deleted';
   $('#edit-delete').textContent = t?.status === 'deleted' ? 'Pulihkan' : 'Hapus';
   $('#edit-delete').classList.toggle('danger', t?.status !== 'deleted');
+  editError('');
   $('#split-box').classList.toggle('hidden', isNew);
   splitRows = [];
   renderSplits();
@@ -569,7 +575,8 @@ function updateSplitSum() {
        <div class="split-legend"><span>Dirinci <b>${fmt(total)}</b> dari ${fmt(parent)}</span>
        <span>${rest > 0 ? `Sisa <b>${fmt(rest)}</b> → ${esc(catName)}` : '✅ Semua sudah dirinci'}</span></div>`;
   // Placeholder baris kosong = sisa yang belum dirinci (memudahkan isi cepat).
-  $$('#split-rows .sp-amt').forEach((inp) => { if (!inp.value && rest > 0) inp.placeholder = rest.toLocaleString('id-ID'); });
+  $$('#split-rows .sp-amt').forEach((inp) => { inp.placeholder = rest > 0 ? 'Sisa ' + rest.toLocaleString('id-ID') : 'Nominal'; });
+  if (rest >= 0) editError('');
 }
 
 $('#split-add').addEventListener('click', () => {
@@ -584,22 +591,31 @@ $('#m-amount').addEventListener('input', (e) => {
   e.target.value = digits ? (+digits).toLocaleString('id-ID') : '';
 });
 
+function editError(msg) {
+  const el = $('#edit-err');
+  el.textContent = msg ? '⚠️ ' + msg : '';
+  el.classList.toggle('hidden', !msg);
+}
+
 $('#edit-form').addEventListener('submit', async (e) => {
   if (e.submitter?.value !== 'save') return;
   e.preventDefault();
+  editError('');
   const t = editing, manual = !t || t.source === 'manual';
   const cid = $('#edit-cat').value;
   const body = { category_id: cid ? +cid : null, note: $('#edit-note').value };
   if (manual) {
     const amount = +$('#m-amount').value.replace(/\D/g, '');
-    if (!amount) return toast('Isi nominalnya dulu');
-    if (!$('#m-desc').value.trim()) return toast('Isi keterangannya dulu');
+    if (!amount) return editError('Isi nominalnya dulu');
+    if (!$('#m-desc').value.trim()) return editError('Isi keterangannya dulu');
     body.amount = $('#edit-dir input:checked').value === 'out' ? -amount : amount;
     body.time = new Date($('#m-time').value + ':00+07:00').toISOString();
     body.description = $('#m-desc').value;
   }
   const rows = splitRows.filter((r) => r.amount > 0);
-  if (t && splitTotal() > splitParent()) return toast('Total rincian melebihi nominal transaksi');
+  if (t && splitTotal() > splitParent()) return editError(`Total rincian ${fmt(splitTotal())} melebihi nominal transaksi ${fmt(splitParent())}.`);
+  const btn = e.submitter;
+  btn.disabled = true;
   try {
     if (!t) {
       await send('POST', '/api/transactions', body);
@@ -615,7 +631,11 @@ $('#edit-form').addEventListener('submit', async (e) => {
     dlg.close();
     await loadPeriods();
     render();
-  } catch (err) { fail(err); }
+  } catch (err) {
+    editError(err.message);
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 $('#edit-delete').addEventListener('click', async () => {
